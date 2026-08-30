@@ -154,9 +154,9 @@ An installed tarball obtains the coverage addon one of two ways:
 
 The source-build path relies on npm (or your package manager) running a dependency's install script, which is not guaranteed due to improving secure defaults:
 - npm **≥ 11.16.0** (bundled with Node 24) flags un-approved dependency install scripts — `npm warn allow-scripts ... not yet covered by allowScripts`. Today this is **warn-but-run**: the script still executes, but its output is hidden by the default `foreground-scripts=false`, so a successful build prints nothing (which makes it *look* like the script never ran even though the addon is built)
-- The `--strict-allow-scripts` option makes npm **block** the install before any script runs (a preflight throws `ESTRICTALLOWSCRIPTS`).
-- In npm **≥ 12** strict mode will become the default, and a source-build-only external install would get **no addon → coverage disabled → the 100% coverage thresholds fail**
-- The [`ci.yml`](../.github/workflows/ci.yml) workflow runs `npm ci` with `VITEST_AS_POOL_SKIP_NATIVE_BUILD=1` (skip the redundant source build), then `setup-binaryen` + `build:prebuild`, **before** the external setup. `npm pack` then ships `prebuilds/`, so the external install loads the addon by unpacking alone
+- npm **≥ 12** goes further and **blocks** un-approved dependency install scripts **by default** (verified on 12.0.2: `npm warn install-scripts ... install scripts blocked because they are not covered by allowScripts`) — the install still completes, but the script does *not* run. A source-build-only external install (which relies on the addon's `install` hook) therefore gets **no addon → coverage disabled → the 100% coverage thresholds fail**
+- The stricter `--strict-allow-scripts` option (its config is off by default even on npm 12) refuses the whole install up front rather than blocking-and-continuing — a preflight throws `ESTRICTALLOWSCRIPTS`
+- The [`ci.yml`](../.github/workflows/ci.yml) workflow provisions npm 12, runs `npm ci` with `VITEST_AS_POOL_SKIP_NATIVE_BUILD=1` (skip the redundant source build), then `setup-binaryen` + `build:prebuild`, **before** the external setup. `npm pack` then ships `prebuilds/`, so the external install — run under npm 12 by [`setup-test-external.js`](../scripts/setup-test-external.js), so the addon's `install` hook is blocked — loads the addon by unpacking the prebuild alone
 
 #### Three Parallel External Template Directories
 
