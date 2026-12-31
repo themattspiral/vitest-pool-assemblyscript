@@ -629,7 +629,8 @@ export class AssemblyScriptPoolWorker implements PoolWorker {
       this.currentTestRun.executionStart,
       duration,
       this.currentTestRun.phase,
-      this.currentTestRun.phaseEffectiveTimeout
+      this.currentTestRun.phaseEffectiveTimeout,
+      `[${this.logModuleWithId}] handleTimeout: "${this.currentTestRun.test.name}"`
     );
 
     // set termination time metadata for measuring resume latency

@@ -402,6 +402,8 @@ describe.only("only this suite runs", () => { /* ... */ });
 
 >⚠️ **`retry`**: While this is a standard vitest option, the pool currently only supports a `number`-based retry count, rather than the [enhanced config](https://vitest.dev/config/retry) introduced in vitest 4.1.0
 
+>ℹ️ **`fails` with `retry`**: `fails` is applied to each attempt, as in vitest 5.0.3 and later: a test that fails as expected passes right away and is not retried, while one that passes unexpectedly counts as a failed attempt and is retried. The pool behaves this way on every supported vitest version, whereas vitest 3 and 4 themselves apply `fails` only once, after all retries have run
+
 ```typescript
 // options before callback
 test("with timeout", TestOptions.timeout(500), () => { /* ... */ });
@@ -421,7 +423,7 @@ describe("slow tests", TestOptions.timeout(1000), () => {
 });
 
 // modifiers and options can be combined
-test.fails("expected failure with retry", TestOptions.retry(3), () => {
+test.fails("expected failure with a timeout", TestOptions.timeout(500), () => {
   expect(false).toBeTruthy();
 });
 ```

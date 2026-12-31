@@ -3,7 +3,7 @@ import {
   type MetaRunResults, type TestFileResult, type ParsedCliOutput,
   loadMetaRunResults, loadParsedCliOutput,
   requireTestFile, requireTest, countByStatus,
-  requireErrorBlock, TEST_FILE_PREFIX,
+  requireErrorBlock, expectErrorBlockAttempts, TEST_FILE_PREFIX,
 } from '../helpers/shared.js';
 
 const TIMEOUT_FILE = 'runner-behavior/timeout-scenarios.meta.test.ts';
@@ -69,6 +69,17 @@ describe('timeout scenarios verification', () => {
       const block = requireErrorBlock(parsedCliOutput, testPath('timeout with retry [should fail]'));
       expect(block).toContain('WASMExecutionTimeoutError: Test timed out in 100ms.');
       expect(block).toContain('Test Timeout Exceeded (100ms)');
+    });
+
+    // Every attempt of this test is ended by the pool's main thread (the timed-out
+    // worker thread is terminated before it can report), so naming all three proves
+    // the timeout path records each attempt and that the records survive every
+    // worker relaunch.
+    test('error block names each of the 3 timed-out attempts', async () => {
+      const fullTestPath = testPath('timeout with retry [should fail]');
+      const block = requireErrorBlock(parsedCliOutput, fullTestPath);
+
+      await expectErrorBlockAttempts(block, fullTestPath, ['initial run', '1st retry', '2nd retry']);
     });
   });
 

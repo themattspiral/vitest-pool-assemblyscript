@@ -284,11 +284,69 @@ export function shouldRetryTask(task: RunnerTask): boolean {
 }
 
 /**
- * Invert result if test configured as 'fails'.
+ * The repeat index recorded on every test attempt. The pool does not implement
+ * vitest's `repeats` option, so each attempt belongs to the first repeat.
  */
-export function checkFailsAndInvertResult(test: RunnerTestCase, logPrefix: string): void {
-  if (test.fails) {
-    if (test.result?.state === 'pass') {
+const FIRST_REPEAT_INDEX = 0;
+
+/**
+ * Number of `result.errors` entries already attributed to a recorded attempt.
+ *
+ * `result.errors` accumulates across retries (see resetTestForRetry) and every
+ * error is added while some attempt runs, so the entries past this count are
+ * the ones produced by the attempt that has not been recorded yet.
+ */
+function countErrorsInRecordedAttempts(test: RunnerTestCase): number {
+  return positiveSum(test.result?.attempts ?? [], attempt => attempt.errors?.length);
+}
+
+/**
+ * Record the test attempt that just ended on `result.attempts`, as vitest's own
+ * runner does for every retry attempt (vitest 5.1+).
+ *
+ * Vitest 5.1+ reporters read a failed test's errors from its attempts whenever
+ * any are recorded — `result.errors` is then ignored for terminal display — and
+ * label each error with the attempt that produced it. So every error added to
+ * `result.errors` must also reach an attempt record, or it disappears from the
+ * terminal output. Earlier vitest versions never read the field.
+ */
+function recordTestAttempt(test: RunnerTestCase, startTime: number, duration: number): void {
+  const result = test.result;
+  if (!result) {
+    return;
+  }
+
+  const attemptErrors = result.errors?.slice(countErrorsInRecordedAttempts(test));
+
+  result.attempts ??= [];
+  result.attempts.push({
+    state: result.state === 'pass' ? 'pass' : 'fail',
+    errors: attemptErrors?.length ? attemptErrors : undefined,
+    duration,
+    startTime,
+    retryIndex: result.retryCount ?? 0,
+    repeatIndex: FIRST_REPEAT_INDEX,
+  });
+}
+
+/**
+ * Invert the outcome of the attempt that just ended when the test is configured
+ * as `fails`: a passing attempt becomes a failure carrying an "expected to
+ * fail" error, and a failing attempt becomes a pass with that attempt's errors
+ * dropped.
+ *
+ * Applied to each attempt as it ends, before the retry decision, as vitest's
+ * runner does from 5.0.3 on: an expected failure is a pass, so it is not
+ * retried, while an unexpected pass is a failure, so it is. Earlier vitest
+ * versions invert only once, after every retry has run; the pool applies the
+ * per-attempt behavior on every vitest version it supports.
+ *
+ * Only the ending attempt's errors are dropped. Errors of earlier attempts stay
+ * on the result, as they do for any retried test (see resetTestForRetry).
+ */
+function invertAttemptResultIfExpectedToFail(test: RunnerTestCase, logPrefix: string): void {
+  if (test.fails && test.result) {
+    if (test.result.state === 'pass') {
       test.result.state = 'fail';
 
       debug(`${logPrefix} - Has 'fails' option set - inverted "pass" to "fail"`);
@@ -299,13 +357,23 @@ export function checkFailsAndInvertResult(test: RunnerTestCase, logPrefix: strin
       } else {
         test.result.errors = [err];
       }
-    } else if (test.result?.state === 'fail') {
+    } else if (test.result.state === 'fail') {
       test.result.state = 'pass';
-      test.result.errors = [];
+      test.result.errors?.splice(countErrorsInRecordedAttempts(test));
 
       debug(`${logPrefix} - Has 'fails' option set - inverted "fail" to "pass"`);
     }
   }
+}
+
+/**
+ * Complete the test attempt that just ended: apply the `fails` option to its
+ * outcome, then record it. The order matters — the recorded attempt and the
+ * retry decision that follows must both see the outcome after `fails`.
+ */
+function finalizeTestAttempt(test: RunnerTestCase, startTime: number, duration: number, logPrefix: string): void {
+  invertAttemptResultIfExpectedToFail(test, logPrefix);
+  recordTestAttempt(test, startTime, duration);
 }
 
 export function setTestResultForTestPrepare(test: RunnerTestCase, startTime: number): void {
@@ -316,17 +384,26 @@ export function setTestResultForTestPrepare(test: RunnerTestCase, startTime: num
   };
 };
 
-export function updateTestResultAfterRun(test: RunnerTestCase, testTimings?: WASMExecutorPerfTimings): void {
+export function updateTestResultAfterRun(
+  test: RunnerTestCase,
+  attemptStartTime: number,
+  logPrefix: string,
+  testTimings?: WASMExecutorPerfTimings,
+): void {
   // while failed tests are actively set to failed, a passed test
   // will still be in the prepared result state (run), so set it to pass
   if (test.result?.state === 'run') {
     test.result.state = 'pass';
   }
-  
+
+  const attemptDuration = testTimings ? testTimings.execEnd - testTimings.execStart : 0;
+
   if (test.result && testTimings) {
     // accumulate duration for any retries that may be done
-    test.result.duration = (test.result.duration ?? 0) + (testTimings.execEnd - testTimings.execStart);
+    test.result.duration = (test.result.duration ?? 0) + attemptDuration;
   }
+
+  finalizeTestAttempt(test, attemptStartTime, attemptDuration, logPrefix);
 }
 
 export function flagTestTerminated(test: RunnerTestCase): void {
@@ -408,6 +485,7 @@ export function failTestWithTimeoutError (
   duration: number,
   phase: ExecutionPhase,
   effectiveTimeout: number,
+  logPrefix: string,
 ): void {
   const timeoutErr = createTimeoutError(test, phase, effectiveTimeout);
 
@@ -432,6 +510,9 @@ export function failTestWithTimeoutError (
       retryCount: 0,
     };
   }
+
+  // the timed-out thread is terminated before it can complete its own attempt
+  finalizeTestAttempt(test, startTime, duration, logPrefix);
 }
 
 export function setSuitePrepareResult(suite: RunnerTestSuite): void {

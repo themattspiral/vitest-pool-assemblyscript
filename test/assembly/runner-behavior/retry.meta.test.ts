@@ -23,8 +23,12 @@ describe("suite with retry different than default", TestOptions.retry(5), () => 
   });
 
   describe("nested suite with `fails` set", TestOptions.fails(), () => {
-    test("should get inherited retry and fail with it, then pass because inherited `fails` is true", () => {
+    test("should get inherited retry but pass without retrying, because inherited `fails` is true", () => {
       expect(true).toBe(false);
+    });
+
+    test("should use inherited retry when it passes unexpectedly, because inherited `fails` is true [should fail]", () => {
+      expect(true).toBe(true);
     });
 
     test("should get inherited retry and overide `fail` to false, so that it actually [should fail]", TestOptions.fails(false), () => {

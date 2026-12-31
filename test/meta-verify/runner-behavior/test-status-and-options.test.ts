@@ -2,7 +2,7 @@ import { describe, test, expect, beforeAll } from 'vitest';
 import {
   type MetaRunResults, type TestFileResult, type ParsedCliOutput,
   loadMetaRunResults, loadParsedCliOutput, requireTestFile, requireTest, countByStatus,
-  requireErrorBlock, TEST_FILE_PREFIX,
+  requireErrorBlock, expectErrorBlockAttempts, TEST_FILE_PREFIX,
 } from '../helpers/shared.js';
 
 const FIXTURE_PATH_PREFIX = `${TEST_FILE_PREFIX}test/assembly/`;
@@ -194,10 +194,10 @@ describe('test options & result status verification', () => {
       expect(file.status).toBe('failed');
     });
 
-    test('7 total tests: 3 passed, 4 failed', () => {
-      expect(file.assertionResults).toHaveLength(8);
+    test('9 total tests: 4 passed, 5 failed', () => {
+      expect(file.assertionResults).toHaveLength(9);
       expect(countByStatus(file, 'passed')).toBe(4);
-      expect(countByStatus(file, 'failed')).toBe(4);
+      expect(countByStatus(file, 'failed')).toBe(5);
     });
 
     test('basic passing test', () => {
@@ -238,25 +238,75 @@ describe('test options & result status verification', () => {
       expect(t.failureMessages).toHaveLength(4);
     });
 
+    test('suite-level retry(5) inherited: error block names each of the 6 attempts', async () => {
+      const fullTestPath = `${FIXTURE_PATH_PREFIX}${RETRY_FILE} > suite with retry different than default`
+        + ` > should inherit this suite's \`retry\` and [should fail]`;
+      const block = requireErrorBlock(parsedCliOutput, fullTestPath);
+
+      await expectErrorBlockAttempts(
+        block,
+        fullTestPath,
+        ['initial run', '1st retry', '2nd retry', '3rd retry', '4th retry', '5th retry'],
+      );
+    });
+
+    test('test-level retry(3) overrides suite retry(5): error block names each of the 4 attempts', async () => {
+      const fullTestPath = `${FIXTURE_PATH_PREFIX}${RETRY_FILE} > suite with retry different than default`
+        + ` > should override suite \`retry\` and [should fail]`;
+      const block = requireErrorBlock(parsedCliOutput, fullTestPath);
+
+      await expectErrorBlockAttempts(block, fullTestPath, ['initial run', '1st retry', '2nd retry', '3rd retry']);
+    });
+
     test('retry + fails interaction: inherited retry and fails, test passes', () => {
-      const t = requireTest(file, 'suite with retry different than default > nested suite with `fails` set > should get inherited retry and fail with it, then pass because inherited `fails` is true');
+      const t = requireTest(file, 'suite with retry different than default > nested suite with `fails` set > should get inherited retry but pass without retrying, because inherited `fails` is true');
       expect(t.status).toBe('passed');
     });
 
-    test('retry + fails interaction: retries still happen even when fails inverts result to pass', () => {
+    // `fails` is applied to each attempt as it ends: the expected failure is a
+    // pass, and a passing attempt is never retried — so the inherited retry(5)
+    // goes unused.
+    test('retry + fails interaction: an expected failure passes on the first attempt and is not retried', () => {
       // A passing fails test has no errors, so failureMessages is empty.
-      // Verify retry count from CLI test report output instead: "(retry x5)"
+      // Verify the absence of retries from the CLI test report output instead,
+      // where a retried test is annotated "(retry xN)".
       //
       // Note: we match by suite-qualified test name without the file path prefix
       // for this particular test case, because v3's reporters don't include both the 
       // file path and retry annotation on the same line in any config combo.
       // The suite-qualified name is unique enough across the meta suite for this not to matter.
-      const suiteQualifiedName = 'suite with retry different than default > nested suite with `fails` set > should get inherited retry and fail with it, then pass because inherited `fails` is true';
+      const suiteQualifiedName = 'suite with retry different than default > nested suite with `fails` set > should get inherited retry but pass without retrying, because inherited `fails` is true';
+      const line = parsedCliOutput.testReportOutput
+        .split('\n')
+        .find(l => l.includes(suiteQualifiedName));
+      expect(line).toBeDefined();
+      expect(line).not.toContain('(retry x');
+    });
+
+    // The other direction: an unexpected pass is a failure, and a failing attempt
+    // is retried — so the inherited retry(5) is used in full, each attempt failing
+    // with its own expected-to-fail error (1 initial + 5 retries).
+    test('retry + fails interaction: an unexpected pass is retried until retries are exhausted', async () => {
+      const suiteQualifiedName = 'suite with retry different than default > nested suite with `fails` set > should use inherited retry when it passes unexpectedly, because inherited `fails` is true [should fail]';
+      const t = requireTest(file, suiteQualifiedName);
+      expect(t.status).toBe('failed');
+      expect(t.failureMessages).toHaveLength(6);
+
       const line = parsedCliOutput.testReportOutput
         .split('\n')
         .find(l => l.includes(suiteQualifiedName));
       expect(line).toBeDefined();
       expect(line).toContain('(retry x5)');
+
+      const fullTestPath = `${FIXTURE_PATH_PREFIX}${RETRY_FILE} > ${suiteQualifiedName}`;
+      const block = requireErrorBlock(parsedCliOutput, fullTestPath);
+      expect(block).toContain('Expected to fail, but all assertion(s) passed');
+
+      await expectErrorBlockAttempts(
+        block,
+        fullTestPath,
+        ['initial run', '1st retry', '2nd retry', '3rd retry', '4th retry', '5th retry'],
+      );
     });
 
     test('fails(false) override with inherited retry: test fails with retry count', () => {
@@ -266,7 +316,7 @@ describe('test options & result status verification', () => {
     });
 
     test('hierarchy preserved for deeply nested test', () => {
-      const t = requireTest(file, 'suite with retry different than default > nested suite with `fails` set > should get inherited retry and fail with it, then pass because inherited `fails` is true');
+      const t = requireTest(file, 'suite with retry different than default > nested suite with `fails` set > should get inherited retry but pass without retrying, because inherited `fails` is true');
       expect(t.ancestorTitles).toHaveLength(3);
       expect(t.ancestorTitles[1]).toBe('suite with retry different than default');
       expect(t.ancestorTitles[2]).toBe('nested suite with `fails` set');

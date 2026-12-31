@@ -40,7 +40,6 @@ import {
   reportFileError,
 } from '../rpc-reporter.js';
 import {
-  checkFailsAndInvertResult,
   finalizeSuiteResult,
   flagTestFinalized,
   getRunnableTasks,
@@ -74,20 +73,6 @@ async function bailIfNeeded(
       return rpc.onCancel('test-failure');
     }
   }
-}
-
-async function postProcessTestResult(
-  rpc: WorkerRPC,
-  bailConfig: number | undefined,
-  testWithResult: RunnerTestCase,
-  logPrefix: string,
-  logModule: string,
-): Promise<void> {
-  // invert result if test configured as 'fails'
-  checkFailsAndInvertResult(testWithResult, logPrefix);
-
-  // bail now if this is a failed test above bail threshold
-  return bailIfNeeded(rpc, bailConfig, testWithResult, logPrefix, logModule);
 }
 
 function notifyTestStart(port: MessagePort, test: RunnerTestCase): void {
@@ -228,8 +213,9 @@ async function runTest(
     notifyTestEnd(port, test);
   }
 
-  // update run->pass if appropriate, accumulate duration using executor timings
-  updateTestResultAfterRun(test, testTimings);
+  // update run->pass if appropriate, accumulate duration using executor timings,
+  // then complete this attempt (apply `fails`, record it) before deciding on a retry
+  updateTestResultAfterRun(test, executionStart, testLogPrefix, testTimings);
 
   let willRetry = shouldRetryTask(test);
 
@@ -269,8 +255,8 @@ async function runTest(
   }
 
   await Promise.all([
-    // as needed: invert if `fails`, bail
-    postProcessTestResult(rpc, bail, test, testLogPrefix, logModule),
+    // bail now if this is a failed test above bail threshold
+    bailIfNeeded(rpc, bail, test, testLogPrefix, logModule),
 
     reportTestFinished(rpc, test, logModule, base),
   ]);
@@ -381,15 +367,15 @@ export async function runSuite(
               task, logModule, poolOptions, threadImports, projectRoot, bail, diffOptions
             );
           } else {
-            debug(`${testLogPrefix} - Timed-out test has no retries left`
+            debug(`${testLogPrefix} - Timed-out test will not be retried`
               + ` | retries attempted ${task.result?.retryCount || 0} / ${task.retry} ` 
               + ` | ${task.result?.errors?.length ?? 0} errors`
               + ` | state: "${task.result?.state}"`
             );
 
             await Promise.all([
-              // as needed: invert if `fails`, bail
-              postProcessTestResult(rpc, bail, task, testLogPrefix, logModule),
+              // bail now if this is a failed test above bail threshold
+              bailIfNeeded(rpc, bail, task, testLogPrefix, logModule),
     
               reportTestFinished(rpc, task, logModule, base),
             ]);
