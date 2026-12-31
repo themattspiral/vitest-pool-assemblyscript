@@ -61,7 +61,7 @@ function clearNativeBuildError() {
 
 /**
  * Remove prebuild directories that don't match the current platform.
- * Prebuilds ship for all 6 platforms (~21 MB each uncompressed), but only
+ * Prebuilds ship for all 7 platforms (~21 MB each uncompressed), but only
  * the current platform's prebuild is needed at runtime.
  */
 function cleanUnusedPrebuilds() {
