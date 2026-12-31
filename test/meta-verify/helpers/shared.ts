@@ -1,6 +1,7 @@
 import { expect } from 'vitest';
-import { resolve, dirname } from 'node:path';
+import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { stripVTControlCharacters } from 'node:util';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -139,7 +140,8 @@ export interface ParsedCliOutput {
 
   /**
    * Error blocks keyed by the full test path from the FAIL header.
-   * Format: 'filepath > suite > testName'
+   * Format: 'filepath > suite > testName' (without the retry/repeat attempt
+   * label that vitest 5.1+ appends to the header)
    *
    * The value is an array because the same test path can appear in multiple
    * blocks if a retried test produces different errors across attempts
@@ -169,6 +171,24 @@ const SEPARATOR_LINE = /^[⎯─]{3,}/;
 // (see vitest base.ts getFullName and @vitest/runner/utils getTestName)
 const FAIL_HEADER = /^ FAIL\s+\S+\s+(.+)/;
 
+// Attempt label on a FAIL header: " (3 times)", " (initial run, 1st retry)",
+// " (2 times in 1st retry of 2nd repeat)", etc.
+// Vitest 5.1+ prints one header per test and appends this label to say which
+// retry/repeat attempts produced the block's error; earlier versions repeat the
+// bare header once per attempt instead. The pattern follows the reporter's own
+// grammar (see vitest base.ts formatErrorAttempts and formatAttempt) so that an
+// ordinary parenthetical at the end of a test name is not mistaken for a label.
+// The label sits at the end of the header, or just before the " [ filepath ]"
+// suffix of a file-level failure.
+const ORDINAL_PATTERN = String.raw`\d+(?:st|nd|rd|th)`;
+const ATTEMPT_NAME_PATTERN =
+  `(?:initial run|${ORDINAL_PATTERN} retry(?: of ${ORDINAL_PATTERN} repeat)?|${ORDINAL_PATTERN} repeat)`;
+const ATTEMPT_LABEL_ITEM_PATTERN =
+  String.raw`(?:\d+ times(?: in ${ATTEMPT_NAME_PATTERN})?|${ATTEMPT_NAME_PATTERN})`;
+const FAIL_HEADER_ATTEMPT_LABEL = new RegExp(
+  String.raw` \(${ATTEMPT_LABEL_ITEM_PATTERN}(?:, ${ATTEMPT_LABEL_ITEM_PATTERN})*\)(?= \[ .+ \]$|$)`,
+);
+
 // Coverage table header row
 const COVERAGE_TABLE_HEADER = /^\s*File\s+\|\s*% Stmts/;
 
@@ -181,8 +201,13 @@ const COVERAGE_TABLE_SEPARATOR = /^-{3,}/;
  * Vitest's default reporter groups errors between separator lines (⎯⎯⎯[N/M]⎯).
  * Each block starts with one or more FAIL header lines, followed by error content.
  * Multiple FAIL headers in a block occur when:
- * - A test is retried and all attempts produce the same error.stack (deduplication)
  * - Different tests produce the same error.stack (cross-test deduplication)
+ * - A test is retried and all attempts produce the same error.stack (deduplication),
+ *   on vitest versions that repeat the header per attempt. Vitest 5.1+ prints the
+ *   header once with an attempt label instead (see FAIL_HEADER_ATTEMPT_LABEL).
+ *
+ * The attempt label is removed from the map keys so a test has the same key on
+ * every vitest version; the block content keeps the header lines as printed.
  *
  * Returns a map of full test path → array of block content strings.
  */
@@ -215,7 +240,7 @@ function parseErrorBlocks(lines: string[]): Map<string, string[]> {
     while (i < lines.length && FAIL_HEADER.test(lines[i]!)) {
       const match = lines[i]!.match(FAIL_HEADER);
       if (match && match[1]) {
-        testPaths.add(match[1].trimEnd());
+        testPaths.add(match[1].trimEnd().replace(FAIL_HEADER_ATTEMPT_LABEL, ''));
       }
       i++;
     }
@@ -388,6 +413,113 @@ export async function loadCoverageResults(): Promise<CoverageResults> {
   return { coverageMap };
 }
 
+// --- Meta run dependency versions ---
+
+const VITEST_PACKAGE = 'vitest';
+
+/** The JS coverage package whose dependency tree supplies the v8 remapper. */
+const V8_COVERAGE_PACKAGE = '@vitest/coverage-v8';
+
+/** The AST-aware remapper `@vitest/coverage-v8` uses to convert V8 coverage to Istanbul format. */
+const V8_REMAPPER_PACKAGE = 'ast-v8-to-istanbul';
+
+const PACKAGE_MANIFEST_FILENAME = 'package.json';
+
+/**
+ * First vitest release whose runner records per-attempt results and whose default
+ * reporter labels a FAIL header with the attempts that produced its error.
+ */
+const VITEST_ATTEMPT_RESULTS_MIN_VERSION = '5.1.0';
+
+/**
+ * First `ast-v8-to-istanbul` release that reports a `static` class method's own
+ * execution count. Earlier releases report the enclosing class's count for it instead
+ * (https://github.com/AriPerkkio/ast-v8-to-istanbul/pull/216).
+ */
+const V8_REMAPPER_STATIC_METHOD_FIX_VERSION = '1.0.8';
+
+const VERSION_PART_SEPARATOR = '.';
+const VERSION_PART_RADIX = 10;
+
+function parseVersionParts(version: string): number[] {
+  return version.split(VERSION_PART_SEPARATOR).map(part => parseInt(part, VERSION_PART_RADIX));
+}
+
+/**
+ * Whether a dotted numeric `version` is at or above `minimum`, comparing each
+ * numeric part in order (a pre-release tag on a part is ignored).
+ */
+function isVersionAtLeast(version: string, minimum: string): boolean {
+  const versionParts = parseVersionParts(version);
+  const minimumParts = parseVersionParts(minimum);
+
+  for (const [index, minimumPart] of minimumParts.entries()) {
+    const difference = (versionParts[index] ?? 0) - minimumPart;
+    if (difference !== 0) return difference > 0;
+  }
+
+  return true;
+}
+
+/**
+ * Find the manifest of `packageName` as node would resolve the package from
+ * `fromFile`. Checks node's own module lookup directories rather than resolving
+ * the manifest as a module, because not every package exposes its manifest
+ * through `exports` (vitest 3 and `ast-v8-to-istanbul` do not).
+ */
+function findPackageManifestPath(packageName: string, fromFile: string): string {
+  const lookupDirs = createRequire(fromFile).resolve.paths(packageName) ?? [];
+
+  for (const lookupDir of lookupDirs) {
+    const manifestPath = join(lookupDir, packageName, PACKAGE_MANIFEST_FILENAME);
+    if (existsSync(manifestPath)) {
+      return manifestPath;
+    }
+  }
+
+  throw new Error(`${packageName} could not be found from ${fromFile}`);
+}
+
+async function readPackageVersion(manifestPath: string): Promise<string> {
+  return JSON.parse(await readFile(manifestPath, 'utf-8')).version;
+}
+
+/** The manifest of the project the meta run executed in (the run's own directory). */
+async function loadMetaRunManifestPath(): Promise<string> {
+  const results = JSON.parse(await readFile(RESULTS_PATH, 'utf-8'));
+  return resolve(results.cwd, PACKAGE_MANIFEST_FILENAME);
+}
+
+/**
+ * Whether the vitest version the meta run executed under reports per-attempt
+ * results. The verification tests themselves always run under the pool repo's own
+ * vitest, which can differ from the meta run's (external runs cover each supported
+ * major), so this reads the version installed in the run's directory.
+ */
+export async function metaRunVitestReportsAttempts(): Promise<boolean> {
+  const vitestManifestPath = findPackageManifestPath(VITEST_PACKAGE, await loadMetaRunManifestPath());
+  return isVersionAtLeast(await readPackageVersion(vitestManifestPath), VITEST_ATTEMPT_RESULTS_MIN_VERSION);
+}
+
+/**
+ * Whether the meta run's v8 remapper miscounts `static` class methods: reporting the
+ * enclosing class's execution count rather than the method's own, so a never-called
+ * static method reads as covered. True for remapper releases before
+ * {@link V8_REMAPPER_STATIC_METHOD_FIX_VERSION}.
+ *
+ * The remapper is a transitive dependency ({@link V8_REMAPPER_PACKAGE} as resolved from
+ * {@link V8_COVERAGE_PACKAGE} in the run's directory), so which release a run resolves
+ * depends on its vitest version and install. Tests pinning this divergence therefore
+ * gate on the resolved remapper rather than on the vitest version.
+ */
+export async function v8RemapperMiscountsStaticMethods(): Promise<boolean> {
+  const coveragePackageManifestPath = findPackageManifestPath(V8_COVERAGE_PACKAGE, await loadMetaRunManifestPath());
+  const remapperManifestPath = findPackageManifestPath(V8_REMAPPER_PACKAGE, coveragePackageManifestPath);
+  const remapperVersion = await readPackageVersion(remapperManifestPath);
+
+  return !isVersionAtLeast(remapperVersion, V8_REMAPPER_STATIC_METHOD_FIX_VERSION);
+}
+
 // --- CLI error block lookup ---
 
 /**
@@ -422,6 +554,34 @@ export function requireErrorBlock(parsed: ParsedCliOutput, fullTestPath: string)
   }
 
   return blocks[0] as string;
+}
+
+/**
+ * Assert how a retried test's error block names the attempts that produced its
+ * error, for a test whose attempts all failed with the same error (one block).
+ *
+ * - Vitest 5.1+ prints the FAIL header once, ending in a label that names each
+ *   attempt. The label is built from the per-attempt results the pool records:
+ *   without them it can only say how many times the error occurred ("3 times").
+ * - Earlier versions repeat the bare header once per attempt.
+ *
+ * `attemptNames` are the reporter's names for the expected attempts, in order
+ * (e.g. `['initial run', '1st retry']`).
+ */
+export async function expectErrorBlockAttempts(
+  block: string, fullTestPath: string, attemptNames: string[],
+): Promise<void> {
+  const headerPaths = block.split('\n')
+    .map(line => line.match(FAIL_HEADER)?.[1]?.trimEnd())
+    .filter((headerPath): headerPath is string => headerPath?.startsWith(fullTestPath) ?? false);
+
+  if (await metaRunVitestReportsAttempts()) {
+    expect(headerPaths, `FAIL header for ${fullTestPath}`)
+      .toEqual([`${fullTestPath} (${attemptNames.join(', ')})`]);
+  } else {
+    expect(headerPaths, `FAIL headers for ${fullTestPath}`)
+      .toEqual(attemptNames.map(() => fullTestPath));
+  }
 }
 
 // --- CLI coverage table lookup ---
@@ -681,10 +841,12 @@ export interface FunctionParityOptions {
   /**
    * Start-lines where both sides track the function but the hit counts intentionally
    * differ, keyed by line → `[expected AS hits, expected JS hits]`. For documented count
-   * divergences — e.g. under v8 a never-called static method is reported as covered (1)
-   * while AS counts function entries and reports 0. These values are provider-specific,
-   * so tests gate them on {@link JS_COVERAGE_PROVIDER} (the v8 static-method divergence
-   * does not occur under istanbul, whose counters agree with AS).
+   * divergences — e.g. under v8 with an older remapper, a never-called static method is
+   * reported as covered (1) while AS counts function entries and reports 0. These values
+   * are provider-specific, so tests gate them on {@link JS_COVERAGE_PROVIDER}, and on
+   * {@link v8RemapperMiscountsStaticMethods} for the static-method divergence (it does
+   * not occur under istanbul, nor under v8 with a remapper release that has the fix —
+   * both agree with AS).
    */
   divergentHitLines?: Record<number, readonly [number, number]>;
 }

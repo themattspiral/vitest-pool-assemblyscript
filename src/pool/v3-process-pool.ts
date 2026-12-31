@@ -97,7 +97,8 @@ async function dispatchFullWorkerRun(
           record.executionStart,
           elapsedFromWorkerExecutionStart,
           record.phase,
-          record.phaseEffectiveTimeout
+          record.phaseEffectiveTimeout,
+          `[Pool] ${base} - "${record.test.name}"`
         );
 
         flagTestTerminated(record.test);

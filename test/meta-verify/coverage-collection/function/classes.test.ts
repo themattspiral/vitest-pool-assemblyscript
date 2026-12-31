@@ -2,6 +2,7 @@ import { describe, test, beforeAll } from 'vitest';
 import {
   type CoverageMap, COV_DIR, COVERAGE_ENABLED, JS_COVERAGE_PROVIDER,
   loadCoverageResults, requireEntry, expectFunctionCoverage, expectFunctionParityByLine,
+  v8RemapperMiscountsStaticMethods,
 } from '../../helpers/shared.js';
 
 const CLASSES = `${COV_DIR}/function/classes.meta.ts`;
@@ -74,21 +75,24 @@ describe.runIf(COVERAGE_ENABLED)('function coverage — classes', () => {
   // disambiguates duplicates with _N suffixes (constructor, constructor_2, value,
   // value_2 …) — unusable as pairing keys. Constructor/method/getter/setter counts and
   // the super()-driven Animal#constructor=7 all match the JS twin; the remaining
-  // divergences are provider-specific:
+  // divergences are specific to the provider and, under v8, to its remapper version:
   describe('JS-twin parity', () => {
-    test('function coverage matches the JS twin except documented divergences', () => {
+    test('function coverage matches the JS twin except documented divergences', async () => {
       const as = requireEntry(coverageMap, CLASSES);
       const js = requireEntry(coverageMap, JS_CLASSES);
+      const jsMiscountsStaticMethods = JS_COVERAGE_PROVIDER === 'v8'
+        && await v8RemapperMiscountsStaticMethods();
+
       expectFunctionParityByLine(as, js, {
         // Empty-body: Marker's empty constructor (line 84) has no source location for AS
         // to instrument, so AS drops it; both JS providers keep it (at 0).
         jsOnlyLines: [84],
-        // Uncalled static method: Counter.make (line 32) is never called. Under v8 it is
-        // reported as covered (1) — a remapper quirk where a never-called static still
-        // shows a hit — while AS counts function entries and reports the execution-accurate
-        // 0. istanbul's counters are execution-accurate and agree with AS (0), so there is
-        // no divergence under istanbul.
-        divergentHitLines: JS_COVERAGE_PROVIDER === 'v8' ? { 32: [0, 1] } : {},
+        // Uncalled static method: Counter.make (line 32) is never called, so AS, which
+        // counts function entries, reports the execution-accurate 0. istanbul's counters
+        // agree, and so does v8 when its remapper reports a static method's own count.
+        // Older v8 remappers report the class-definition count for a static method
+        // instead, so there a never-called static still shows as covered (1).
+        divergentHitLines: jsMiscountsStaticMethods ? { 32: [0, 1] } : {},
       });
     });
   });

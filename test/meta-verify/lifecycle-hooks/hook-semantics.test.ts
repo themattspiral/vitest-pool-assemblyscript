@@ -2,7 +2,7 @@ import { describe, test, expect, beforeAll } from 'vitest';
 import {
   type MetaRunResults, type TestFileResult, type ParsedCliOutput,
   loadMetaRunResults, loadParsedCliOutput, requireTestFile, requireTest, countByStatus,
-  requireErrorBlock, TEST_FILE_PREFIX,
+  requireErrorBlock, expectErrorBlockAttempts, TEST_FILE_PREFIX,
 } from '../helpers/shared.js';
 
 const FIXTURE_PATH_PREFIX = `${TEST_FILE_PREFIX}test/assembly/`;
@@ -254,6 +254,25 @@ describe('lifecycle hook semantics verification', () => {
 
       expect(countOccurrences(parsedCliOutput.testReportOutput, 'rc:after-attempt')).toBe(2);
       expect(countOccurrences(parsedCliOutput.testReportOutput, 'rc:after-body-ran')).toBe(2);
+    });
+
+    // a hook's error belongs to the attempt whose hook raised it, the same as a body error
+    test('hook failures are attributed to the attempt that raised them', async () => {
+      const beforeEachTestPath = `${FIXTURE_PATH_PREFIX}${FAIL_RETRY_FILE} > failing beforeEach consumes retry attempts`
+        + ` > beforeEach fails every attempt until retries are exhausted [should fail]`;
+      await expectErrorBlockAttempts(
+        requireErrorBlock(parsedCliOutput, beforeEachTestPath),
+        beforeEachTestPath,
+        ['initial run', '1st retry', '2nd retry'],
+      );
+
+      const afterEachTestPath = `${FIXTURE_PATH_PREFIX}${FAIL_RETRY_FILE} > failing afterEach consumes retry attempts`
+        + ` > afterEach fails every attempt after a passing body [should fail]`;
+      await expectErrorBlockAttempts(
+        requireErrorBlock(parsedCliOutput, afterEachTestPath),
+        afterEachTestPath,
+        ['initial run', '1st retry'],
+      );
     });
   });
 

@@ -62,6 +62,14 @@ const JS_PROVIDER_PACKAGES: Record<JsCoverageProvider, string> = {
  * module-cache invalidation), so a hook must not exist here when the delegate
  * doesn't implement it.
  *
+ * `getModuleCacheData` / `restoreModuleCacheData` (vitest 5.1+) carry a
+ * delegate's per-module transform data through vitest's on-disk module cache.
+ * A module loaded from that cache is NOT passed to `onFileTransform`, so
+ * without these two the istanbul delegate never gets back the input source map
+ * it needs to remap that module's coverage to the original source, and reports
+ * it at transformed-code positions instead. This only shows on a warm cache:
+ * the first run after an install transforms every module and looks correct.
+ *
  * `mergeReports` is deliberately NOT forwarded: with this provider, blob-mode
  * coverage payloads can include AssemblyScript-format entries the delegates
  * can't parse, so `--merge-reports` coverage remains unsupported rather than
@@ -71,6 +79,8 @@ const DELEGATED_OPTIONAL_HOOKS = [
   'onFileTransform',
   'onEnabled',
   'requiresTransform',
+  'getModuleCacheData',
+  'restoreModuleCacheData',
   'onTestRunStart',
   'onTestFailure',
 ] as const;
@@ -91,6 +101,8 @@ export class HybridCoverageProvider implements CoverageProvider {
   onFileTransform?: CoverageProvider['onFileTransform'];
   onEnabled?: CoverageProvider['onEnabled'];
   requiresTransform?: CoverageProvider['requiresTransform'];
+  getModuleCacheData?: CoverageProvider['getModuleCacheData'];
+  restoreModuleCacheData?: CoverageProvider['restoreModuleCacheData'];
   onTestRunStart?: CoverageProvider['onTestRunStart'];
   onTestFailure?: CoverageProvider['onTestFailure'];
 

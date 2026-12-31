@@ -461,6 +461,13 @@ Lifecycle hook execution emits vitest's hook TaskUpdateEvents (`before-hook-star
   - One deliberate divergence: When a hook fails, vitest leaves `task.result.hooks` states stuck at `'run'`, while our AS pool records a failed group as `'fail'` (more informative, and invisible to vitest's event handling since it travels inside the result on subsequent task packs)
   - Note: hooks are never tasks in the tree - they never appear in `onCollected`
 
+**Per-attempt results:** every attempt of a test (the initial run and each retry) is recorded on `task.result.attempts` — its state, the errors that attempt produced, its duration and start time, and its retry index — matching what vitest's own runner records (vitest 5.1+):
+  - Vitest 5.1+ reporters display a failed test's errors from these records *instead of* `task.result.errors`, and label each error block with the attempts that produced it (e.g. `(initial run, 1st retry)`). Custom reporters read them through `TestCase.attempts()`. So every error added to `task.result.errors` must also reach an attempt record — one that doesn't is missing from the terminal output on 5.1+
+  - Earlier vitest versions never read the field; it travels inside the result on task packs and is ignored
+  - An attempt is recorded where it ends: by the worker thread when it runs to completion, and by the PoolWorker main thread when it times out (the timed-out thread is terminated before it can report — see [Timeout Architecture](#timeout-architecture))
+  - The `fails` option is applied to each attempt at those same two places, *before* the attempt is recorded and before the retry decision, as vitest's runner does from 5.0.3 on: an expected failure (including a timeout) becomes a pass and ends the test without retrying, while an unexpected pass becomes a failed attempt and is retried. Vitest 3 and 4 apply `fails` only once, after all retries; the pool uses the per-attempt behavior on every supported version
+  - `repeatIndex` is always `0`: the pool does not implement vitest's `repeats` option
+
 ### Responsibility Boundaries
 
 Workers own both **reporting** and **test runner logic**. The runner ([`test-runner.ts`](../src/pool-thread/runner/test-runner.ts)) manages the full test execution lifecycle: running suites recursively, handling retries within a file, processing `fails` modifiers, checking bail thresholds, and aggregating coverage up the suite tree.
