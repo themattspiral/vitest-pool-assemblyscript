@@ -305,7 +305,7 @@ I began this as a hobby project to improve my own AssemblyScript testing workflo
 | Dependency | Supported Versions |
 |---|---|
 | Node.js | (20*), 22, 24+ |
-| Vitest | 3.2.x, 4.x.x, 5.x.x-beta/rc |
+| Vitest | 3.2.x, 4.x.x, 5.x.x |
 | AssemblyScript | 0.28.9 - 0.28.20+ ([more?](#frequently-asked-questions)) |
 
 ***Node 20 Support:** If you don't need code coverage, Node 20 should continue to work for test execution, though it is no longer tested because it reached EOL on April 30, 2026.
