@@ -18,13 +18,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
-          cache: 'npm'
+          # No npm cache in a job that produces published files
+          # (see the release job's "Set up Node.js" step)
+          package-manager-cache: false
 
       - name: Use npm 12
         run: npm install --global npm@12
@@ -70,7 +72,7 @@ jobs:
             platform: darwin-arm64
           - os: windows-latest
             platform: win32-x64
-          - os: windows-11-vs2026-arm
+          - os: windows-11-arm
             platform: win32-arm64
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container || '' }}
@@ -80,13 +82,13 @@ jobs:
         run: apk add --no-cache python3 make g++ linux-headers tar
 
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # Cache prebuilds keyed on files that affect the native addon output.
       # On cache hit, skip the entire build and just upload the cached artifact.
       - name: Cache prebuild
         id: prebuild-cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: prebuilds/
           key: prebuild-${{ matrix.platform }}-${{ github.ref_name }}-${{ hashFiles('src/instrumentation/native/**', 'binding.gyp', 'BINARYEN_VERSION', 'scripts/setup-binaryen.js', 'package-lock.json') }}
@@ -98,7 +100,7 @@ jobs:
       - name: Cache Binaryen build (macOS)
         id: binaryen-cache
         if: steps.prebuild-cache.outputs.cache-hit != 'true' && runner.os == 'macOS'
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: third_party/binaryen/
           key: binaryen-${{ matrix.platform }}-${{ hashFiles('BINARYEN_VERSION') }}
@@ -112,10 +114,12 @@ jobs:
       # Skip setup-node for container jobs (Node.js is provided by the container image)
       - name: Set up Node.js
         if: steps.prebuild-cache.outputs.cache-hit != 'true' && matrix.container == ''
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
-          cache: 'npm'
+          # No npm cache in a job that produces published files
+          # (see the release job's "Set up Node.js" step)
+          package-manager-cache: false
 
       - name: Use npm 12
         if: steps.prebuild-cache.outputs.cache-hit != 'true'
@@ -149,7 +153,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-26-intel, macos-latest, windows-latest, windows-11-vs2026-arm]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-26-intel, macos-latest, windows-latest, windows-11-arm]
         node-version: ['22', '24']
         include:
           - os: ubuntu-latest
@@ -162,7 +166,7 @@ jobs:
             prebuild-artifact: prebuild-darwin-arm64
           - os: windows-latest
             prebuild-artifact: prebuild-win32-x64
-          - os: windows-11-vs2026-arm
+          - os: windows-11-arm
             prebuild-artifact: prebuild-win32-arm64
           # Uses '24-alpine' to avoid colliding with the ubuntu-latest + '24'
           # (also setup-node is skipped for container jobs).
@@ -176,7 +180,7 @@ jobs:
         run: apk add --no-cache python3 make g++
 
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # Download prebuild BEFORE npm ci so the install script finds it
       # and skips Binaryen download + source compilation
@@ -195,7 +199,7 @@ jobs:
       # Skip setup-node for container jobs (Node.js is provided by the container image)
       - name: Set up Node.js ${{ matrix.node-version }}
         if: matrix.container == ''
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
           cache: 'npm'
@@ -261,7 +265,7 @@ jobs:
       id-token: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -279,11 +283,17 @@ jobs:
           merge-multiple: true
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
-          cache: 'npm'
+          # No npm cache in the job that can publish, nor in the build and
+          # prebuild jobs whose output it publishes: a poisoned cache restored
+          # here could expose the publish credential (the OIDC token) to
+          # attacker-controlled code, and one restored there could reach the
+          # published files. Turned off explicitly because setup-node enables
+          # the cache on its own once package.json names a package manager.
+          package-manager-cache: false
 
       - name: Use npm 12
         run: npm install --global npm@12
