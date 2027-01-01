@@ -29,7 +29,15 @@
           # Enable C++ exceptions (node-gyp disables them by default)
           "cflags_cc": ["-std=c++20", "-fexceptions", "-O3"],
           "cflags!": ["-fno-exceptions"],
-          "cflags_cc!": ["-fno-exceptions"]
+          "cflags_cc!": ["-fno-exceptions"],
+          "conditions": [
+            ["target_arch=='x64'", {
+              # Target the baseline x86-64 instruction set explicitly. Some toolchains
+              # default to a newer level (e.g. x86-64-v3, which permits AVX2), and an addon
+              # built that way dies with an illegal-instruction signal on CPUs lacking it.
+              "cflags": ["-march=x86-64"]
+            }]
+          ]
         }],
         ["OS=='mac'", {
           "libraries": [
