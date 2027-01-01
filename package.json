@@ -132,22 +132,22 @@
     "install": "node scripts/install-native-addon.js"
   },
   "dependencies": {
-    "birpc": "^4.0.0",
-    "node-addon-api": "^8.8.0",
+    "birpc": "^4.2.0",
+    "node-addon-api": "^8.9.2",
     "node-gyp-build": "^4.8.4",
     "source-map": "~0.8.0",
-    "tinyglobby": "~0.2.15",
+    "tinyglobby": "~0.2.17",
     "tinyhighlight": "^0.3.2",
-    "tinypool": "^2.1.0",
-    "tinyrainbow": "^3.1.0"
+    "tinypool": "^2.2.0",
+    "tinyrainbow": "^3.2.1"
   },
   "peerDependencies": {
-    "@vitest/coverage-istanbul": "^3.2.0 || ^4.0.0 || ^5.0.0-0",
-    "@vitest/coverage-v8": "^3.2.0 || ^4.0.0 || ^5.0.0-0",
-    "@vitest/utils": "^3.2.0 || ^4.0.0 || ^5.0.0-0",
+    "@vitest/coverage-istanbul": "^3.2.0 || ^4.0.0 || ^5.0.0",
+    "@vitest/coverage-v8": "^3.2.0 || ^4.0.0 || ^5.0.0",
+    "@vitest/utils": "^3.2.0 || ^4.0.0 || ^5.0.0",
     "assemblyscript": "~0.28.9",
     "istanbul-lib-coverage": "^3.2.2",
-    "vitest": "^3.2.0 || ^4.0.0 || ^5.0.0-0"
+    "vitest": "^3.2.0 || ^4.0.0 || ^5.0.0"
   },
   "peerDependenciesMeta": {
     "@vitest/coverage-istanbul": {
@@ -160,21 +160,21 @@
   "devDependencies": {
     "@semantic-release/github": "^12.0.9",
     "@semantic-release/npm": "^13.1.5",
-    "@types/istanbul-lib-coverage": "^2.0.6",
+    "@types/istanbul-lib-coverage": "~2.0.6",
     "@types/node": "^24.13.3",
-    "@types/source-map": "~0.5.2",
+    "@types/source-map": "~0.5.7",
     "@vitest/coverage-istanbul": "5.1.2",
     "@vitest/coverage-v8": "5.1.2",
     "@vitest/utils": "5.1.2",
     "assemblyscript": "0.28.20",
     "conventional-changelog-conventionalcommits": "^9.3.1",
     "cross-env": "^10.1.0",
-    "istanbul-lib-coverage": "^3.2.2",
-    "node-gyp": "^13.0.2",
+    "istanbul-lib-coverage": "~3.2.2",
+    "node-gyp": "^13.2.0",
     "prebuildify": "^6.0.1",
     "semantic-release": "^25.0.9",
-    "tsdown": "^0.22.14",
-    "tsx": "^4.23.1",
+    "tsdown": "^0.23.13",
+    "tsx": "^4.23.18",
     "typescript": "^6.0.3",
     "vitest": "5.1.2"
   }
