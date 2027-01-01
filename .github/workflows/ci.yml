@@ -11,7 +11,9 @@ on:
 
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    # Same image as the release workflow's linux-x64 prebuild job, so every push
+    # compiles the addon with the toolchain the published binary is built with
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

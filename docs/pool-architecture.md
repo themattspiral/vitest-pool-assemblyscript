@@ -663,9 +663,25 @@ Producing that prebuild natively is possible, but only off the shared path: run 
 
 The consequence for users is limited: an arm64-Alpine install finds no matching prebuild and falls back to the install-time source build, which needs a local toolchain (`apk add python3 make g++`). If that build fails, the package still installs and tests still run — only coverage is unavailable. See [Runtime Error Handling](#runtime-error-handling).
 
+#### Why the linux-x64 prebuild is built on a pinned image
+
+The linux-x64 (glibc) cell runs on `ubuntu-24.04`, not `ubuntu-latest`. The image a native binary is built on decides two things about where that binary can run:
+
+- **The oldest glibc it loads on.** The addon links glibc dynamically, and the build records the newest glibc symbol versions it was linked against. The 0.19.x prebuild, built on Ubuntu 26.04, requires glibc 2.43; the 0.18.0 prebuild, built on 24.04, required 2.34.
+- **The CPU instructions it contains.** GitHub's `ubuntu-26.04` image uses Ubuntu's `amd64v3` packages, whose compiler targets `x86-64-v3` by default ([actions/runner-images#15409](https://github.com/actions/runner-images/issues/15409)). That level permits AVX2, and a prebuild compiled for it crashes with `Illegal instruction` on a CPU without AVX2 when coverage instrumentation runs.
+
+[`binding.gyp`](../binding.gyp) also passes `-march=x86-64` on linux x64, so the instruction set does not depend on the build image's default. The flag applies to install-time source builds too.
+
+Versions 0.19.0 and 0.19.1 shipped a linux-x64 prebuild with both properties, after `ubuntu-latest` moved to the 26.04 image. Nothing in the repository had changed, and the test stage passed, because the runners that tested it support AVX2.
+
+A newer build image brings users no glibc fixes — the glibc that runs is the one on their own system — so the prebuild is built on the oldest image it should support. Move the pin deliberately: when support for that distro generation is dropped, when the addon needs a newer compiler, or when GitHub retires the image.
+
+The test stage runs the linux-x64 prebuild on both `ubuntu-24.04` and `ubuntu-latest` (see [3. Test](#3-test)).
+
 ### 3. Test
 Matrix of platforms and Node versions runs external tests against the `npm pack`-ed package:
 - Platforms: Linux (x64, arm64, musl), macOS (Intel, ARM), Windows (x64, arm64)
+- Linux x64 runs on two images: `ubuntu-24.04`, which its prebuild is built on and is the oldest it must load on, and `ubuntu-latest`
 - Node versions: 22, 24 (and 20 for Linux x64 no-coverage validation)
 - Prebuilds are downloaded and verified BEFORE `npm ci` — this ensures `node-gyp-build` finds them during install
 - Prebuild verification ([`scripts/verify-prebuild.js`](../scripts/verify-prebuild.js)) works around `actions/download-artifact` issue #454, which can silently exit 0 with incomplete or empty downloads
